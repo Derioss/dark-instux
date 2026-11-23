@@ -1,0 +1,63 @@
+# podman01: ANSSI BP-028 (R28) partitioning on two RAID 1 pairs, LVM, XFS everywhere possible.
+# Tutorial: docs/tutorials/podman-server-anssi.md
+#
+#  sys-a + sys-b (RAID 1)                       data-a + data-b (RAID 1)
+#   md10  ESP      FAT32  /boot/efi  (metadata 1.0)   md20  PV -> vg_data
+#   md11  /boot    XFS                                      srv            /srv
+#   md12  PV -> vg_sys                                      var_log        /var/log
+#         root /, usr, opt, home, tmp, var, var_tmp, swap   var_log_audit  /var/log/audit
+#
+# Volume group and logical volume names are the handles below: /dev/vg_sys/root, ...
+# Sizes are percentages of each volume group; about 30 % of vg_sys and 10 % of vg_data stay
+# free so a file system can grow later (XFS grows online but never shrinks).
+partitioning:
+  - devices: [sys-a, sys-b]
+    recipe:
+      keep_partitions: false
+      wipe: true
+      partitions:
+        - {min_size: 1 GiB, max_size: 1 GiB, weight: 100, p_type: normal, flags: [raid, esp], handle: p_esp}
+        - {min_size: 1 GiB, max_size: 1 GiB, weight: 100, p_type: normal, flags: [raid], handle: p_boot}
+        - {min_size: 40 GiB, max_size: 64 TiB, weight: 10000, p_type: normal, flags: [raid], handle: p_sys}
+  - devices: [data-a, data-b]
+    recipe:
+      keep_partitions: false
+      wipe: true
+      partitions:
+        - {min_size: 20 GiB, max_size: 64 TiB, weight: 10000, p_type: normal, flags: [raid], handle: p_data}
+volumes:
+  # The ESP must be RAID 1 with metadata 1.0: the md superblock sits at the END of the partition,
+  # so the firmware sees each member as a plain FAT32 file system.
+  - {handle: md_esp, type: raid, params: {partitions_handle: p_esp, level: 1, dev_indices: [0, 1], meta_data: "1.0", raid_dev_name: /dev/md10}}
+  - {handle: md_boot, type: raid, params: {partitions_handle: p_boot, level: 1, dev_indices: [0, 1], raid_dev_name: /dev/md11}}
+  - {handle: md_sys, type: raid, params: {partitions_handle: p_sys, level: 1, dev_indices: [0, 1], raid_dev_name: /dev/md12}}
+  - {handle: md_data, type: raid, params: {partitions_handle: p_data, level: 1, dev_indices: [0, 1], raid_dev_name: /dev/md20}}
+  - {handle: vg_sys, type: volume_group, params: {partitions_handles: [], volumes_handles: [md_sys]}}
+  - {handle: vg_data, type: volume_group, params: {partitions_handles: [], volumes_handles: [md_data]}}
+  - {handle: root, type: logical_volume, params: {volume_handle: vg_sys, vg_percent: 10}}
+  - {handle: usr, type: logical_volume, params: {volume_handle: vg_sys, vg_percent: 15}}
+  - {handle: opt, type: logical_volume, params: {volume_handle: vg_sys, vg_percent: 5}}
+  - {handle: home, type: logical_volume, params: {volume_handle: vg_sys, vg_percent: 5}}
+  - {handle: tmp, type: logical_volume, params: {volume_handle: vg_sys, vg_percent: 5}}
+  - {handle: var, type: logical_volume, params: {volume_handle: vg_sys, vg_percent: 20}}
+  - {handle: var_tmp, type: logical_volume, params: {volume_handle: vg_sys, vg_percent: 5}}
+  - {handle: swap, type: logical_volume, params: {volume_handle: vg_sys, vg_percent: 5}}
+  - {handle: srv, type: logical_volume, params: {volume_handle: vg_data, vg_percent: 75}}
+  - {handle: var_log, type: logical_volume, params: {volume_handle: vg_data, vg_percent: 12}}
+  - {handle: var_log_audit, type: logical_volume, params: {volume_handle: vg_data, vg_percent: 3}}
+file_systems:
+  # Mount options from ANSSI BP-028 v2.0, recommendation R28.
+  - {type: fat32, volume_handle: md_esp, mount: /boot/efi, mount_options: "umask=0077,nosuid,nodev,noexec"}
+  - {type: xfs, volume_handle: md_boot, mount: /boot, mount_options: "nosuid,nodev,noexec"}
+  - {type: xfs, volume_handle: root, mount: /}
+  - {type: xfs, volume_handle: usr, mount: /usr, mount_options: "nodev"}
+  - {type: xfs, volume_handle: opt, mount: /opt, mount_options: "nosuid,nodev"}
+  - {type: xfs, volume_handle: home, mount: /home, mount_options: "nosuid,nodev,noexec"}
+  - {type: xfs, volume_handle: tmp, mount: /tmp, mount_options: "nosuid,nodev,noexec"}
+  - {type: xfs, volume_handle: var, mount: /var, mount_options: "nosuid,nodev,noexec"}
+  - {type: xfs, volume_handle: var_tmp, mount: /var/tmp, mount_options: "nosuid,nodev,noexec"}
+  - {type: swap, volume_handle: swap}
+  # /srv holds the container images and volumes: no noexec, containers must run programs.
+  - {type: xfs, volume_handle: srv, mount: /srv, mount_options: "nosuid,nodev"}
+  - {type: xfs, volume_handle: var_log, mount: /var/log, mount_options: "nosuid,nodev,noexec"}
+  - {type: xfs, volume_handle: var_log_audit, mount: /var/log/audit, mount_options: "nosuid,nodev,noexec"}

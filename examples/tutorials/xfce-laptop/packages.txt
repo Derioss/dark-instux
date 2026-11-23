@@ -1,0 +1,43 @@
+# toshiba-l300 -- Debian 13 (trixie) Xfce desktop in French, on top of the dark-instux baseline.
+# Build with --install-recommends (a desktop expects its Recommends) and
+# --apt-components main,contrib,non-free-firmware (firmware for the laptop's chips).
+
+# Desktop: Xfce with LightDM, plus the French language tasks
+task-desktop
+task-xfce-desktop
+task-french
+task-french-desktop
+xfce4-goodies
+network-manager
+network-manager-gnome   # Wi-Fi applet in the panel
+pipewire-audio          # sound (PipeWire + WirePlumber + PulseAudio compatibility)
+
+# Office suite, in French
+libreoffice
+libreoffice-gtk3
+libreoffice-l10n-fr
+libreoffice-help-fr
+hunspell-fr             # spelling
+hyphen-fr               # hyphenation
+mythes-fr               # thesaurus
+
+# Web browser, in French
+firefox-esr
+firefox-esr-l10n-fr
+
+# Security updates installed automatically
+unattended-upgrades
+
+# Printing
+cups
+system-config-printer
+
+# Firmware and microcode (non-free-firmware). The Satellite L300 range shipped with
+# Realtek, Atheros or Intel network chips and Intel or ATI graphics: all are covered.
+firmware-realtek
+firmware-atheros
+firmware-iwlwifi
+firmware-amd-graphics
+firmware-misc-nonfree
+intel-microcode
+amd64-microcode

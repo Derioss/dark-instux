@@ -1,0 +1,45 @@
+# toshiba-l300.home.arpa -- Debian 13 Xfce laptop in French, legacy BIOS, one disk with LVM.
+# Tutorial: docs/tutorials/xfce-laptop-bios.md
+#
+# The disk matcher below matches the QEMU lab of the tutorial. On the real laptop, replace the
+# line marked "REAL:" (old SATA laptops often hide the serial: see the tutorial).
+schema: 1
+install:
+  mode: check                 # switch to "install" once preflight.json shows the right disk
+
+identity:
+  hostname: toshiba-l300
+  domain: home.arpa           # RFC 8375: the reserved name for home networks
+
+locale:
+  lang: fr_FR.UTF-8           # French everywhere: desktop, LibreOffice, messages
+  timezone: Europe/Paris
+  keyboard: fr                # AZERTY (fr:oss or fr:latin9 for the other variants)
+
+time:
+  ntp: [0.fr.pool.ntp.org, 1.fr.pool.ntp.org, 2.fr.pool.ntp.org]
+
+network:
+  backend: networkmanager     # Wi-Fi and roaming from the desktop; wired uses DHCP
+  interfaces: []
+
+admin:
+  name: marie                 # the laptop's user: desktop login, sudo with her password
+  # Generate with: openssl passwd -6
+  password_hash: "$6$CHANGEME$replace-with-the-output-of-openssl-passwd-6"
+  ssh_authorized_keys: []     # no SSH key: the desktop user logs in with the password
+  sudo: true
+  sudo_nopasswd: false
+
+packages:
+  extra: []
+
+repositories:
+  keep_defaults: true         # deb.debian.org + security.debian.org, with the build's components
+  post_install: []
+
+storage:
+  recipe: storage.yml
+  wipe_non_empty: false       # true to erase the old Windows Vista install of the laptop
+  disks:
+    os-disk: {serial: '^L300DISK01$'}   # REAL: the serial from preflight.json, or a model/size matcher

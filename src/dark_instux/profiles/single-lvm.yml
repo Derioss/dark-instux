@@ -1,0 +1,24 @@
+# One disk, GPT: BIOS boot + ESP + /boot + LVM (root, var, swap). Alias used: os-disk
+partitioning:
+  - devices: [os-disk]
+    recipe:
+      keep_partitions: false
+      wipe: true
+      partitions:
+        - {min_size: 1 MiB, max_size: 1 MiB, weight: 100, p_type: normal, flags: [bios_grub], handle: p_bios}
+        - {min_size: 1 GiB, max_size: 1 GiB, weight: 100, p_type: normal, flags: [esp], handle: p_esp}
+        - {min_size: 1 GiB, max_size: 1 GiB, weight: 100, p_type: normal, flags: [], handle: p_boot}
+        - {min_size: 20 GiB, max_size: 64 TiB, weight: 10000, p_type: normal, flags: [lvm], handle: p_pv}
+volumes:
+  - {handle: v_esp, type: raw, params: {partitions_handle: p_esp}}
+  - {handle: v_boot, type: raw, params: {partitions_handle: p_boot}}
+  - {handle: v_vg, type: volume_group, params: {partitions_handles: [p_pv], volumes_handles: []}}
+  - {handle: v_root, type: logical_volume, params: {volume_handle: v_vg, vg_percent: 50}}
+  - {handle: v_var, type: logical_volume, params: {volume_handle: v_vg, vg_percent: 30}}
+  - {handle: v_swap, type: logical_volume, params: {volume_handle: v_vg, vg_percent: 5}}
+file_systems:
+  - {type: fat32, volume_handle: v_esp, mount: /boot/efi, mount_options: umask=0077}
+  - {type: ext4, volume_handle: v_boot, mount: /boot}
+  - {type: xfs, volume_handle: v_root, mount: /}
+  - {type: xfs, volume_handle: v_var, mount: /var}
+  - {type: swap, volume_handle: v_swap}

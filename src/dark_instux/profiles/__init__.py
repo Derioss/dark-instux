@@ -1,0 +1,1 @@
+"""Stock storage.yml profiles."""

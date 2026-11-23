@@ -1,0 +1,19 @@
+# One disk, GPT: BIOS boot + ESP + ext4 root + swap. Alias used: os-disk
+partitioning:
+  - devices: [os-disk]
+    recipe:
+      keep_partitions: false
+      wipe: true
+      partitions:
+        - {min_size: 1 MiB, max_size: 1 MiB, weight: 100, p_type: normal, flags: [bios_grub], handle: p_bios}
+        - {min_size: 1 GiB, max_size: 1 GiB, weight: 100, p_type: normal, flags: [esp], handle: p_esp}
+        - {min_size: 4 GiB, max_size: 4 GiB, weight: 100, p_type: normal, flags: [swap], handle: p_swap}
+        - {min_size: 8 GiB, max_size: 64 TiB, weight: 10000, p_type: normal, flags: [], handle: p_root}
+volumes:
+  - {handle: v_esp, type: raw, params: {partitions_handle: p_esp}}
+  - {handle: v_swap, type: raw, params: {partitions_handle: p_swap}}
+  - {handle: v_root, type: raw, params: {partitions_handle: p_root}}
+file_systems:
+  - {type: fat32, volume_handle: v_esp, mount: /boot/efi, mount_options: umask=0077}
+  - {type: swap, volume_handle: v_swap}
+  - {type: ext4, volume_handle: v_root, mount: /}

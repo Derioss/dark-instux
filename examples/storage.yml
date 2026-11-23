@@ -1,0 +1,14 @@
+# Example storage.yml: a py_part_recipe recipe. Entries of `devices:` are disk aliases
+# defined under storage.disks in host.yml (or literal /dev/... paths).
+partitioning:
+  - devices: [slot-1-disk-1, slot-1-disk-2]
+    recipe:
+      partitions:
+        - {min_size: 512 MiB, max_size: 512 MiB, p_type: normal, flags: [esp], handle: p_esp}
+        - {min_size: 10 GiB, p_type: normal, handle: p_root}
+volumes:
+  - {handle: v_esp, type: raw, params: {partitions_handle: p_esp}}
+  - {handle: v_root, type: raw, params: {partitions_handle: p_root}}
+file_systems:
+  - {type: fat32, volume_handle: v_esp, mount: /boot/efi}
+  - {type: ext4, volume_handle: v_root, mount: /}

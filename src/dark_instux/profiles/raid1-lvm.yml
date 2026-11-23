@@ -1,0 +1,26 @@
+# Two disks, GPT: BIOS boot on each + RAID1 ESP (metadata 1.0, readable by firmware) + RAID1 /boot
+# + RAID1 LVM (root, var, swap). Aliases used: disk-a, disk-b
+partitioning:
+  - devices: [disk-a, disk-b]
+    recipe:
+      keep_partitions: false
+      wipe: true
+      partitions:
+        - {min_size: 1 MiB, max_size: 1 MiB, weight: 100, p_type: normal, flags: [bios_grub], handle: p_bios}
+        - {min_size: 1 GiB, max_size: 1 GiB, weight: 100, p_type: normal, flags: [raid, esp], handle: p_esp}
+        - {min_size: 1 GiB, max_size: 1 GiB, weight: 100, p_type: normal, flags: [raid], handle: p_boot}
+        - {min_size: 20 GiB, max_size: 64 TiB, weight: 10000, p_type: normal, flags: [raid], handle: p_pv}
+volumes:
+  - {handle: v_esp, type: raid, params: {partitions_handle: p_esp, level: 1, dev_indices: [0, 1], meta_data: "1.0", raid_dev_name: /dev/md10}}
+  - {handle: v_boot, type: raid, params: {partitions_handle: p_boot, level: 1, dev_indices: [0, 1], raid_dev_name: /dev/md11}}
+  - {handle: v_md_pv, type: raid, params: {partitions_handle: p_pv, level: 1, dev_indices: [0, 1], raid_dev_name: /dev/md12}}
+  - {handle: v_vg, type: volume_group, params: {partitions_handles: [], volumes_handles: [v_md_pv]}}
+  - {handle: v_root, type: logical_volume, params: {volume_handle: v_vg, vg_percent: 50}}
+  - {handle: v_var, type: logical_volume, params: {volume_handle: v_vg, vg_percent: 30}}
+  - {handle: v_swap, type: logical_volume, params: {volume_handle: v_vg, vg_percent: 5}}
+file_systems:
+  - {type: fat32, volume_handle: v_esp, mount: /boot/efi, mount_options: umask=0077}
+  - {type: ext4, volume_handle: v_boot, mount: /boot}
+  - {type: xfs, volume_handle: v_root, mount: /}
+  - {type: xfs, volume_handle: v_var, mount: /var}
+  - {type: swap, volume_handle: v_swap}

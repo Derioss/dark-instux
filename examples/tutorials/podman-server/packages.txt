@@ -1,0 +1,36 @@
+# podman01 -- Debian 13 (trixie) packages, on top of the dark-instux baseline.
+# Built without Recommends (minimal system, ANSSI R58), so Podman's useful
+# recommendations are listed explicitly.
+
+# Podman engine and its runtime pieces
+podman
+crun                  # OCI runtime (Podman's default on Debian)
+conmon                # container monitor
+netavark              # container networking
+aardvark-dns          # DNS between containers of one network
+passt                 # pasta: rootless networking (Podman 5 default)
+uidmap                # newuidmap/newgidmap for rootless user namespaces
+catatonit             # minimal init for "podman run --init" and pods
+dbus-user-session     # systemd user bus: rootless cgroups v2 and Quadlet user units
+systemd-container     # machinectl shell user@ -- a real login session for service users
+
+# Image tools
+buildah               # build images without a daemon
+skopeo                # inspect, copy and sign images between registries
+
+# Firewall back ends used by netavark
+nftables
+iptables
+
+# Hardening and audit (ANSSI)
+apparmor              # Podman confines containers with the containers-default profile
+apparmor-utils
+auditd
+
+# Operations
+unattended-upgrades   # security updates from security.debian.org
+smartmontools         # disk health (smartctl, smartd)
+nvme-cli
+bash-completion
+curl
+vim

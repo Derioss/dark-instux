@@ -1,0 +1,39 @@
+# Example host.yml. Edit the values, then run: dark-instux validate host.yml
+schema: 1
+install:
+  mode: install
+identity:
+  hostname: web01
+  domain: corp.example
+locale:
+  lang: en_US.UTF-8
+  timezone: Europe/Paris
+  keyboard: fr
+time:
+  ntp: [ntp1.corp.example, 10.0.0.9]
+dns:
+  servers: [10.0.0.2]
+  search: [corp.example]
+pki:
+  ca_certs: [certs/corp-root.pem]
+network:
+  interfaces:
+    - match: {mac: "aa:bb:cc:dd:ee:ff"}
+      addresses: [10.0.1.5/24]
+      gateway: 10.0.1.1
+admin:
+  name: ops
+  password_hash: "$6$salt$hashedvalue"
+  ssh_authorized_keys: ["ssh-ed25519 AAAAC3Nza ops@corp"]
+  sudo: true
+packages:
+  extra: [htop]
+repositories:
+  post_install:
+    - {name: internal, url: "https://repo.corp.example/el9"}
+storage:
+  recipe: storage.yml
+  wipe_non_empty: false
+  disks:
+    slot-1-disk-1: {serial: '^S4EVNX0R123456$'}
+    slot-1-disk-2: {serial: '^S4EVNX0R654321$'}

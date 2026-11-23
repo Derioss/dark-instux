@@ -1,0 +1,58 @@
+# podman01.infra.example.org -- Debian 13 container host, UEFI, 4 disks in two RAID 1 pairs.
+# Tutorial: docs/tutorials/podman-server-anssi.md
+#
+# The values below match the QEMU lab of the tutorial (disk serials, MAC address, the
+# 10.0.2.0/24 network of QEMU's user networking). For a real server, replace the lines
+# marked "REAL:" with your own values.
+schema: 1
+install:
+  mode: check                 # switch to "install" once preflight.json shows the right disks
+
+identity:
+  hostname: podman01
+  domain: infra.example.org
+
+locale:
+  lang: en_US.UTF-8           # system language stays English (logs, man pages, support)
+  timezone: Europe/Paris
+  keyboard: fr                # French AZERTY on the console
+
+time:
+  ntp: [0.fr.pool.ntp.org, 1.fr.pool.ntp.org, 2.fr.pool.ntp.org]   # REAL: your internal NTP servers
+
+dns:
+  servers: [10.0.2.3]         # REAL: your resolvers, e.g. [192.0.2.53, 192.0.2.54]
+  search: [infra.example.org]
+
+network:
+  backend: networkd           # Debian default for servers: systemd-networkd, no NetworkManager
+  interfaces:
+    - match: {mac: "52:54:00:00:01:10"}     # REAL: the MAC of the production NIC
+      addresses: [10.0.2.15/24]             # REAL: e.g. 192.0.2.10/24
+      gateway: 10.0.2.2                     # REAL: e.g. 192.0.2.1
+
+admin:
+  name: sysadmin
+  # sudo asks for this password (ANSSI: no password-less sudo). Generate with: openssl passwd -6
+  password_hash: "$6$CHANGEME$replace-with-the-output-of-openssl-passwd-6"
+  ssh_authorized_keys:
+    - ssh-ed25519 AAAA-CHANGEME sysadmin@workstation
+  sudo: true
+  sudo_nopasswd: false
+
+packages:
+  extra: []                   # the package list is given at build time (packages.txt)
+
+repositories:
+  keep_defaults: true         # deb.debian.org (trixie, trixie-updates) + security.debian.org
+  post_install: []
+
+storage:
+  recipe: storage.yml
+  wipe_non_empty: false
+  disks:
+    # REAL: scan the barcode of each drive with  dark-instux set-disk --write host.yml sys-a
+    sys-a:  {serial: '^SYS0A001$'}       # system disk, bay 0
+    sys-b:  {serial: '^SYS0B001$'}       # system disk, bay 1
+    data-a: {serial: '^DATA0A01$'}       # data disk, bay 2
+    data-b: {serial: '^DATA0B01$'}       # data disk, bay 3

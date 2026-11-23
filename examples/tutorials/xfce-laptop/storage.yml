@@ -1,0 +1,34 @@
+# toshiba-l300: one disk, MBR-era laptop booted in legacy BIOS mode. GPT + BIOS boot partition
+# (GRUB's usual layout on BIOS machines), /boot outside LVM, everything else in LVM.
+# Tutorial: docs/tutorials/xfce-laptop-bios.md
+#
+#  os-disk
+#   p_bios  1 MiB   BIOS boot partition (GRUB core image, no file system)
+#   p_boot  1 GiB   ext4  /boot
+#   p_pv    rest    LVM PV -> vg_laptop
+#                     root  30 %  ext4  /
+#                     home  55 %  ext4  /home
+#                     swap   5 %  swap  (about RAM size on a 40-80 GB disk; enough for 2-4 GB RAM)
+#                     10 % left free: grow / or /home later with lvextend -r
+#
+# ext4 rather than XFS: a desktop user may want to shrink /home one day (XFS cannot shrink).
+partitioning:
+  - devices: [os-disk]
+    recipe:
+      keep_partitions: false
+      wipe: true
+      partitions:
+        - {min_size: 1 MiB, max_size: 1 MiB, weight: 100, p_type: normal, flags: [bios_grub], handle: p_bios}
+        - {min_size: 1 GiB, max_size: 1 GiB, weight: 100, p_type: normal, flags: [], handle: p_boot}
+        - {min_size: 30 GiB, max_size: 64 TiB, weight: 10000, p_type: normal, flags: [lvm], handle: p_pv}
+volumes:
+  - {handle: v_boot, type: raw, params: {partitions_handle: p_boot}}
+  - {handle: vg_laptop, type: volume_group, params: {partitions_handles: [p_pv], volumes_handles: []}}
+  - {handle: root, type: logical_volume, params: {volume_handle: vg_laptop, vg_percent: 30}}
+  - {handle: home, type: logical_volume, params: {volume_handle: vg_laptop, vg_percent: 55}}
+  - {handle: swap, type: logical_volume, params: {volume_handle: vg_laptop, vg_percent: 5}}
+file_systems:
+  - {type: ext4, volume_handle: v_boot, mount: /boot}
+  - {type: ext4, volume_handle: root, mount: /, mount_options: "errors=remount-ro"}
+  - {type: ext4, volume_handle: home, mount: /home}
+  - {type: swap, volume_handle: swap}
