@@ -32,6 +32,12 @@ _SSH_KEY_RE = re.compile(
 _USER_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
 _REPO_NAME_RE = re.compile(r"^[a-zA-Z0-9_.-]+$")
 NETWORK_BACKENDS = ("auto", "networkd", "networkmanager")
+BOND_MODES = ("balance-rr", "active-backup", "balance-xor", "broadcast", "802.3ad", "balance-tlb", "balance-alb")
+LACP_RATES = ("slow", "fast")
+XMIT_HASH_POLICIES = ("layer2", "layer2+3", "layer3+4", "encap2+3", "encap3+4")
+_HASH_MODES = ("balance-xor", "802.3ad", "balance-tlb")
+_IFNAME_RE = re.compile(r"^[a-zA-Z0-9_-]{1,15}$")
+_VLAN_NAME_RE = re.compile(r"^[a-zA-Z0-9_.-]{1,15}$")
 _URL_RE = re.compile(r"^(https?|file)://\S+$")
 _WORD_RE = re.compile(r"^[a-zA-Z0-9_./+-]+$")
 
@@ -50,10 +56,49 @@ class Locale:
 
 
 @dataclass(frozen=True)
+class Vlan:
+    """An 802.1Q VLAN on top of an interface or a bond. No address means DHCP."""
+
+    id: int
+    name: str
+    addresses: tuple[str, ...] = ()
+    gateway: str | None = None
+
+
+@dataclass(frozen=True)
 class NetworkInterface:
+    """A physical interface. No address means DHCP, or no IP at all if it carries VLANs."""
+
     match: dict[str, str]
     addresses: tuple[str, ...] = ()
     gateway: str | None = None
+    vlans: tuple[Vlan, ...] = ()
+
+    @property
+    def link_only(self) -> bool:
+        return bool(self.vlans) and not self.addresses
+
+
+@dataclass(frozen=True)
+class Bond:
+    """A bonding interface over ``members`` (each a ``{mac}``/``{name}`` match).
+
+    No address means DHCP, or no IP at all if it carries VLANs.
+    """
+
+    name: str
+    members: tuple[dict[str, str], ...]
+    mode: str = "active-backup"
+    miimon: int = 100
+    lacp_rate: str | None = None
+    xmit_hash_policy: str | None = None
+    addresses: tuple[str, ...] = ()
+    gateway: str | None = None
+    vlans: tuple[Vlan, ...] = ()
+
+    @property
+    def link_only(self) -> bool:
+        return bool(self.vlans) and not self.addresses
 
 
 @dataclass(frozen=True)
@@ -105,6 +150,7 @@ class HostConfig:
     dns_search: tuple[str, ...] = ()
     ca_certs: tuple[str, ...] = ()
     interfaces: tuple[NetworkInterface, ...] = ()
+    bonds: tuple[Bond, ...] = ()
     network_backend: str = "auto"  # auto | networkd | networkmanager
     extra_packages: tuple[str, ...] = ()
     post_install_repos: tuple[Repository, ...] = ()
@@ -268,6 +314,163 @@ def _is_hostname_or_ip(text: str) -> bool:
     return _is_ip(text) or bool(_DOMAIN_RE.match(text))
 
 
+def _list(r: _Reader, data: Mapping[str, Any], key: str, path: str) -> list[Any]:
+    value = data.get(key)
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        r.add(f"{path}.{key}", "must be a list")
+        return []
+    return value
+
+
+def _read_match(r: _Reader, data: Any, where: str) -> dict[str, str] | None:
+    """Read a ``{mac}``/``{name}`` interface match; ``None`` if invalid (problems are recorded)."""
+    match = r.mapping(data, where, optional=("mac", "name"))
+    if match is None:
+        return None
+    ok = True
+    if not match:
+        r.add(where, "needs 'mac' or 'name'")
+        ok = False
+    if "mac" in match and not (isinstance(match["mac"], str) and _MAC_RE.match(match["mac"])):
+        r.add(f"{where}.mac", f"is not a valid MAC address: {match['mac']!r}")
+        ok = False
+    if "name" in match and not (isinstance(match["name"], str) and match["name"].strip()):
+        r.add(f"{where}.name", "must be a non-empty string")
+        ok = False
+    return {k: str(v) for k, v in match.items()} if ok else None
+
+
+def _read_ip(r: _Reader, m: Mapping[str, Any], where: str) -> tuple[tuple[str, ...], str | None]:
+    """Read the ``addresses`` and ``gateway`` of an interface, bond or VLAN."""
+    addresses = r.string_list(m, "addresses", where, _is_interface, "address with prefix")
+    gateway = r.string(m, "gateway", where)
+    if gateway is not None and not _is_ip(gateway):
+        r.add(f"{where}.gateway", f"is not a valid IP address: {gateway!r}")
+        gateway = None
+    return addresses, gateway
+
+
+def _read_vlans(r: _Reader, m: Mapping[str, Any], where: str, parent: str | None) -> tuple[Vlan, ...]:
+    """Read the ``vlans`` of an interface or bond.
+
+    A VLAN is named ``<parent>.<id>`` when the parent has a fixed name, else ``vlan<id>``.
+    """
+    vlans: list[Vlan] = []
+    seen: set[int] = set()
+    for j, item in enumerate(_list(r, m, "vlans", where)):
+        at = f"{where}.vlans[{j}]"
+        v = r.mapping(item, at, required=("id",), optional=("name", "addresses", "gateway"))
+        if v is None:
+            continue
+        vid = v.get("id")
+        if isinstance(vid, bool) or not isinstance(vid, int) or not 1 <= vid <= 4094:
+            r.add(f"{at}.id", f"must be an integer from 1 to 4094: {vid!r}")
+            continue
+        if vid in seen:
+            r.add(f"{at}.id", f"VLAN {vid} is listed twice")
+            continue
+        seen.add(vid)
+        default = f"{parent}.{vid}" if parent else f"vlan{vid}"
+        name = r.string(v, "name", at, _VLAN_NAME_RE, "interface name (15 characters at most)")
+        if name is None and "name" not in v and not _VLAN_NAME_RE.match(default):
+            r.add(f"{at}.name", f"is required: the default {default!r} is longer than 15 characters")
+            continue
+        addresses, gateway = _read_ip(r, v, at)
+        vlans.append(Vlan(vid, name or default, addresses, gateway))
+    return tuple(vlans)
+
+
+def _read_network(r: _Reader, n: Mapping[str, Any]) -> tuple[list[NetworkInterface], list[Bond]]:
+    """Read ``network.interfaces`` and ``network.bonds``."""
+    interfaces: list[NetworkInterface] = []
+    for i, item in enumerate(_list(r, n, "interfaces", "network")):
+        where = f"network.interfaces[{i}]"
+        m = r.mapping(item, where, required=("match",), optional=("addresses", "gateway", "vlans"))
+        if m is None:
+            continue
+        match = _read_match(r, m.get("match"), f"{where}.match")
+        addresses, gateway = _read_ip(r, m, where)
+        name = (match or {}).get("name", "")
+        vlans = _read_vlans(r, m, where, name if _IFNAME_RE.match(name) else None)
+        if match:
+            interfaces.append(NetworkInterface(match, addresses, gateway, vlans))
+
+    bonds: list[Bond] = []
+    for i, item in enumerate(_list(r, n, "bonds", "network")):
+        where = f"network.bonds[{i}]"
+        b = r.mapping(
+            item,
+            where,
+            required=("name", "members"),
+            optional=("mode", "miimon", "lacp_rate", "xmit_hash_policy", "addresses", "gateway", "vlans"),
+        )
+        if b is None:
+            continue
+        name = r.string(b, "name", where, _IFNAME_RE, "interface name (15 characters at most)")
+        members = []
+        for j, raw in enumerate(_list(r, b, "members", where)):
+            member = _read_match(r, raw, f"{where}.members[{j}]")
+            if member is not None:
+                members.append(member)
+        if "members" in b and not b["members"]:
+            r.add(f"{where}.members", "needs at least one interface")
+        mode = b.get("mode", "active-backup")
+        if mode not in BOND_MODES:
+            r.add(f"{where}.mode", f"must be one of {', '.join(BOND_MODES)}")
+            mode = "active-backup"
+        miimon = b.get("miimon", 100)
+        if isinstance(miimon, bool) or not isinstance(miimon, int) or miimon < 0:
+            r.add(f"{where}.miimon", "must be a number of milliseconds (0 or more)")
+            miimon = 100
+        lacp_rate = b.get("lacp_rate")
+        if lacp_rate is not None:
+            if mode != "802.3ad":
+                r.add(f"{where}.lacp_rate", "only applies to mode 802.3ad")
+            elif lacp_rate not in LACP_RATES:
+                r.add(f"{where}.lacp_rate", f"must be one of {', '.join(LACP_RATES)}")
+        policy = b.get("xmit_hash_policy")
+        if policy is not None:
+            if mode not in _HASH_MODES:
+                r.add(f"{where}.xmit_hash_policy", f"only applies to modes {', '.join(_HASH_MODES)}")
+            elif policy not in XMIT_HASH_POLICIES:
+                r.add(f"{where}.xmit_hash_policy", f"must be one of {', '.join(XMIT_HASH_POLICIES)}")
+        addresses, gateway = _read_ip(r, b, where)
+        vlans = _read_vlans(r, b, where, name)
+        if name and members:
+            bonds.append(Bond(name, tuple(members), mode, miimon, lacp_rate, policy, addresses, gateway, vlans))
+
+    # Names must be unique, and an interface belongs to one bond at most and is not configured on its own.
+    names: dict[str, str] = {}
+
+    def claim(name: str, where: str) -> None:
+        if name in names:
+            r.add(where, f"interface name {name!r} is already used by {names[name]}")
+        else:
+            names[name] = where
+
+    for i, iface in enumerate(interfaces):
+        for j, vlan in enumerate(iface.vlans):
+            claim(vlan.name, f"network.interfaces[{i}].vlans[{j}]")
+    for i, bond in enumerate(bonds):
+        claim(bond.name, f"network.bonds[{i}]")
+        for j, vlan in enumerate(bond.vlans):
+            claim(vlan.name, f"network.bonds[{i}].vlans[{j}]")
+    for i, iface in enumerate(interfaces):
+        if iface.match.get("name") in names:
+            r.add(f"network.interfaces[{i}].match.name", f"{iface.match['name']!r} is a bond or VLAN name")
+    used = {tuple(sorted(f.match.items())): f"network.interfaces[{i}]" for i, f in enumerate(interfaces)}
+    for i, bond in enumerate(bonds):
+        for j, member in enumerate(bond.members):
+            key = tuple(sorted(member.items()))
+            if key in used:
+                r.add(f"network.bonds[{i}].members[{j}]", f"{member} is already used by {used[key]}")
+            else:
+                used[key] = f"network.bonds[{i}]"
+    return interfaces, bonds
+
+
 def loads_host(text: str) -> HostConfig:
     """Parse and validate host.yml text; raise `ConfigError` listing every problem."""
     try:
@@ -338,36 +541,16 @@ def loads_host(text: str) -> HostConfig:
 
     # network
     interfaces: list[NetworkInterface] = []
+    bonds: list[Bond] = []
     network_backend = "auto"
     if "network" in top:
-        n = r.mapping(top["network"], "network", optional=("interfaces", "backend"))
+        n = r.mapping(top["network"], "network", optional=("interfaces", "bonds", "backend"))
         if n is not None and "backend" in n:
             if n["backend"] in NETWORK_BACKENDS:
                 network_backend = n["backend"]
             else:
                 r.add("network.backend", f"must be one of {', '.join(NETWORK_BACKENDS)}")
-        raw_ifaces = (n or {}).get("interfaces", [])
-        if not isinstance(raw_ifaces, list):
-            r.add("network.interfaces", "must be a list")
-            raw_ifaces = []
-        for i, item in enumerate(raw_ifaces):
-            where = f"network.interfaces[{i}]"
-            m = r.mapping(item, where, required=("match",), optional=("addresses", "gateway"))
-            if m is None:
-                continue
-            match = r.mapping(m.get("match"), f"{where}.match", optional=("mac", "name"))
-            if match is not None:
-                if not match:
-                    r.add(f"{where}.match", "needs 'mac' or 'name'")
-                if "mac" in match and not (isinstance(match["mac"], str) and _MAC_RE.match(match["mac"])):
-                    r.add(f"{where}.match.mac", f"is not a valid MAC address: {match['mac']!r}")
-            addresses = r.string_list(m, "addresses", where, _is_interface, "address with prefix")
-            gateway = r.string(m, "gateway", where)
-            if gateway is not None and not _is_ip(gateway):
-                r.add(f"{where}.gateway", f"is not a valid IP address: {gateway!r}")
-                gateway = None
-            if match:
-                interfaces.append(NetworkInterface({k: str(v) for k, v in match.items()}, addresses, gateway))
+        interfaces, bonds = _read_network(r, n or {})
 
     # admin
     admin = None
@@ -472,6 +655,7 @@ def loads_host(text: str) -> HostConfig:
         dns_search=dns_search,
         ca_certs=ca_certs,
         interfaces=tuple(interfaces),
+        bonds=tuple(bonds),
         network_backend=network_backend,
         extra_packages=extra,
         post_install_repos=tuple(repos),

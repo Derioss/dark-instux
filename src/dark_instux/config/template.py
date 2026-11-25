@@ -47,6 +47,17 @@ network:
   # - match: {mac: "aa:bb:cc:dd:ee:ff"}     # or {name: eno1}
   #   addresses: [10.0.1.5/24]              # omit for DHCP
   #   gateway: 10.0.1.1
+  #   vlans: [{id: 20, addresses: [10.0.20.5/24]}]
+  bonds: []
+  # - name: bond0
+  #   members: [{mac: "aa:bb:cc:dd:ee:01"}, {name: eno2}]
+  #   mode: 802.3ad                         # default active-backup
+  #   lacp_rate: fast                       # 802.3ad only
+  #   xmit_hash_policy: layer3+4            # balance-xor, 802.3ad, balance-tlb
+  #   vlans:                                # with VLANs and no addresses: no IP on the bond
+  #     - id: 100                           # interface bond0.100
+  #       addresses: [10.0.100.5/24]        # omit for DHCP
+  #       gateway: 10.0.100.1
 
 admin:
   name: admin

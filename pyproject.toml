@@ -1,6 +1,6 @@
 [project]
 name = "dark-instux"
-version = "0.1.0"
+version = "0.1.1"
 description = "Build bootable USB keys that install Debian, Ubuntu, AlmaLinux or Fedora offline and unattended."
 readme = "README.md"
 requires-python = ">=3.10"

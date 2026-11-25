@@ -812,6 +812,18 @@ installation failed, `3` cancelled, `64` usage error.
 | `network.interfaces[].match` | `{mac}` or `{name}` | | Which interface |
 | `network.interfaces[].addresses` | list | DHCP | `10.0.1.5/24`, `2001:db8::5/64` |
 | `network.interfaces[].gateway` | address | | IPv4 or IPv6 |
+| `network.interfaces[].vlans` | list | | VLANs on the interface, see `vlans[]` below. With VLANs and no `addresses`, the interface itself gets no IP |
+| `network.bonds[].name` | string | (required) | Bond interface name, 15 characters at most (`bond0`) |
+| `network.bonds[].members` | list of `{mac}` or `{name}` | (required) | Interfaces in the bond; they must not also be listed under `interfaces` |
+| `network.bonds[].mode` | `balance-rr` \| `active-backup` \| `balance-xor` \| `broadcast` \| `802.3ad` \| `balance-tlb` \| `balance-alb` | `active-backup` | `802.3ad` is LACP and needs a matching switch configuration |
+| `network.bonds[].miimon` | int (ms) | `100` | Link monitoring interval |
+| `network.bonds[].lacp_rate` | `slow` \| `fast` | kernel default | `802.3ad` only |
+| `network.bonds[].xmit_hash_policy` | `layer2` \| `layer2+3` \| `layer3+4` \| `encap2+3` \| `encap3+4` | kernel default | `balance-xor`, `802.3ad` and `balance-tlb` only |
+| `network.bonds[].addresses`, `.gateway` | | DHCP | As for interfaces. With VLANs and no `addresses`, the bond itself gets no IP |
+| `network.bonds[].vlans` | list | | VLANs on the bond |
+| `vlans[].id` | 1–4094 | (required) | 802.1Q tag |
+| `vlans[].name` | string | `<parent>.<id>` | Interface name; `vlan<id>` when the parent is matched by MAC or a name pattern |
+| `vlans[].addresses`, `.gateway` | | DHCP | As for interfaces |
 | `admin.name` | string | (required) | Created if missing |
 | `admin.password_hash` | crypt hash or `!` | (required) | `!` disables password login |
 | `admin.ssh_authorized_keys` | list | | Public keys |
