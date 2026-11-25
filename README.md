@@ -1,7 +1,6 @@
 # dark-instux
 
-> [!WARNING]
-> **Pre-release experiment. Run with extreme caution.**
+> **⚠️ WARNING: pre-release experiment. Run with extreme caution.**
 >
 > - dark-instux **erases disks**: the USB key at build time, and every disk it matches on the
 >   target machine at install time. A wrong device or a wrong disk matcher means lost data.

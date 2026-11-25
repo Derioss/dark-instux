@@ -29,7 +29,8 @@ POOL=/out/repo
 mkdir -p "$POOL"
 rpm -qa --qf '%{NAME}\n' | sort -u > /tmp/base-packages.txt
 if [ "${DARK_INSTUX_RECOMMENDS:-false}" = true ]; then WEAK=True; else WEAK=False; fi
-DNF="dnf -y --setopt=install_weak_deps=$WEAK"
+# keepcache: without it, dnf 4.20+ deletes the --destdir downloads after the next real transaction.
+DNF="dnf -y --setopt=install_weak_deps=$WEAK --setopt=keepcache=True"
 $DNF upgrade --downloadonly --destdir="$POOL"
 $DNF upgrade
 $DNF install --downloadonly --destdir="$POOL" "$@"
@@ -38,6 +39,7 @@ if [ -n "${DARK_INSTUX_BIOS_PACKAGES:-}" ]; then
 fi
 # Index tools are installed last so they never end up in the downloaded set.
 $DNF install createrepo_c
+if ! find "$POOL" -name '*.rpm' | grep -q .; then echo "no package was downloaded to $POOL" >&2; exit 1; fi
 createrepo_c --quiet "$POOL"
 { cat /tmp/base-packages.txt; find "$POOL" -name '*.rpm' -exec rpm -qp --nosignature --qf '%{NAME}\n' {} +; } \
   | sort -u > /out/available-packages.txt
@@ -90,7 +92,6 @@ class RedHatFamily(Backend):
             "openssh-server",
             "chrony",
             "sudo",
-            "passwd",
             "shadow-utils",
             "util-linux",
             "glibc-all-langpacks",
