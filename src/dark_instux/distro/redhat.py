@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
+import subprocess
 from pathlib import Path
 
 from dark_instux.config.host import HostConfig
@@ -21,6 +23,20 @@ from dark_instux.util import Target
 
 LOCAL_REPO_FILE = "/etc/yum.repos.d/dark-instux-local.repo"
 DNF = ["dnf", "-y", "--setopt=install_weak_deps=False"]
+SELINUX_FILE_CONTEXTS = "/etc/selinux/targeted/contexts/files/file_contexts"
+# Files that must carry a label once the target is relabeled (one per mounted filesystem).
+SELINUX_PROBES = ("/etc/passwd", "/usr/bin/bash", "/var", "/var/log", "/boot", "/home")
+# Not labeled by setfiles: the ESP is FAT (no xattrs), the others are pseudo filesystems.
+SELINUX_SKIP = ("/boot/efi", "/proc", "/sys", "/dev", "/run")
+
+CONTAINER_MASKED_UNITS = (
+    "systemd-remount-fs.service",
+    "systemd-logind.service",
+    "getty.target",
+    "console-getty.service",
+    "dev-hugepages.mount",
+    "sys-fs-fuse-connections.mount",
+)
 
 # Run in the distro container by the builder. Arguments: the packages.
 RESOLVE_SCRIPT = r"""
@@ -82,32 +98,55 @@ class RedHatFamily(Backend):
     def baseline_packages(self) -> list[str]:
         """List the packages every installed system gets: kernel, init, network, SSH, storage tools and so on."""
         return [
+            # boot and kernel
             "kernel",
             "dracut",
             "linux-firmware",
+            "microcode_ctl",
             "systemd",
             "grub2-tools",
+            "grubby",
             "efibootmgr",
-            "NetworkManager",
-            "openssh-server",
-            "chrony",
-            "sudo",
-            "shadow-utils",
-            "util-linux",
-            "glibc-all-langpacks",
-            "tzdata",
-            "kbd",
-            "ca-certificates",
+            # storage
             "mdadm",
             "lvm2",
             "dosfstools",
             "e2fsprogs",
             "xfsprogs",
+            "parted",
+            # network and remote access
+            "NetworkManager",
+            "NetworkManager-tui",
+            "firewalld",
+            "iproute",
+            "iproute-tc",
+            "iputils",
+            "openssh-server",
+            "openssh-clients",
+            "chrony",
+            # security and logging
             "selinux-policy-targeted",
             "policycoreutils",
-            "iproute",
-            "rootfiles",
+            "audit",
+            "rpm-plugin-audit",
+            "rsyslog",
+            "logrotate",
+            "cronie",
+            "sudo",
+            "shadow-utils",
+            "ca-certificates",
+            # base system and tools
+            "util-linux",
+            "procps-ng",
+            "hostname",
+            "glibc-all-langpacks",
+            "tzdata",
+            "kbd",
+            "ncurses",
             "less",
+            "man-db",
+            "vim-minimal",
+            "rootfiles",
             "dnf",
         ]
 
@@ -129,6 +168,10 @@ class RedHatFamily(Backend):
             boot: Boot mode, root UUID and kernel arguments of the installed system.
         """
         super().prepare(t, ch, boot)
+        for unit in CONTAINER_MASKED_UNITS:
+            link = t.path(f"/etc/systemd/system/{unit}")
+            if link.is_symlink() and os.readlink(link) == "/dev/null":
+                link.unlink()
         # kernel-install reads these when the kernel package is installed.
         cmdline = " ".join([f"root=UUID={boot.root_uuid}", *boot.kernel_args])
         t.write("/etc/kernel/cmdline", cmdline + "\n")
@@ -220,11 +263,22 @@ class RedHatFamily(Backend):
             t.write(path, content, mode)
         ch.run(["systemctl", "enable", "NetworkManager"])
 
+    def enable_services(self, t: Target, ch: ChrootRunner, host: HostConfig) -> None:
+        """Enable core system services in the target chroot.
+        ?
+            Args:
+                t: The target filesystem.
+                ch: Runner executing commands inside the target chroot.
+                host: The host configuration.
+        """
+        ch.run(["systemctl", "enable", "firewalld", "rsyslog", "crond"])
+
     def install_bootloader(self, t: Target, ch: ChrootRunner, boot: BootInfo) -> None:
         """Rebuild the initramfs and install GRUB for the boot mode.
 
         Legacy BIOS installs GRUB on each boot disk. UEFI makes sure shim and GRUB are in the ESP, adds
-        the fallback loader and a stub ``grub.cfg`` pointing to ``/boot``. Schedules an SELinux relabel.
+        the fallback loader and a stub ``grub.cfg`` pointing to ``/boot``. The SELinux labels are set
+        later, by ``finalize_security``, once nothing else writes to the target.
 
         Args:
             t: The target filesystem.
@@ -239,7 +293,6 @@ class RedHatFamily(Backend):
             for disk in boot.bios_disks:
                 ch.run(["grub2-install", "--target=i386-pc", "--recheck", disk.path])
             ch.run(["grub2-mkconfig", "-o", "/boot/grub2/grub.cfg"])
-            t.write("/.autorelabel", "")
             return
         efi = f"/boot/efi/EFI/{self.spec.efi_id}"
         if not t.path(f"{efi}/shimx64.efi").is_file():
@@ -261,7 +314,6 @@ class RedHatFamily(Backend):
             f"search --no-floppy --fs-uuid --set=dev {boot.boot_uuid}\n"
             f"set prefix=($dev){prefix}\nexport $prefix\nconfigfile $prefix/grub.cfg\n",
         )
-        t.write("/.autorelabel", "")  # files written from the chroot have no SELinux label
 
     def finalize_repos(
         self,
@@ -310,6 +362,76 @@ class RedHatFamily(Backend):
     def cleanup(self, t: Target, ch: ChrootRunner) -> None:
         ch.run(["dnf", "clean", "all"], check=False)
         t.remove(LOCAL_REPO_FILE)
+
+    def finalize_security(self, t: Target, ch: ChrootRunner) -> None:
+        """Set the SELinux labels of the whole target, then check that they are there.
+
+        rpm cannot label files from a chroot when the machine runs without SELinux, so the first boot
+        under enforcing SELinux would find no label at all. ``setfiles -r`` run from outside the chroot
+        labels the tree from the target's own policy. It must run after every write to the target and
+        with all its volumes mounted.
+
+        ``setfiles`` does not cross filesystem boundaries, so each mount point under the target is
+        discovered with ``findmnt`` and labelled separately. Pseudo-filesystems and the ESP (FAT, no
+        xattrs) are skipped. A ``/.autorelabel`` marker is also touched so that dracut runs a full
+        relabel on the first boot as a safety net, in the context of the running SELinux kernel.
+
+        Args:
+            t: The target filesystem, with all its volumes mounted.
+            ch: Runner executing commands inside the target chroot (unused).
+
+        Raises:
+            DarkInstuxError: If setfiles or the policy is missing, setfiles fails, or files stay unlabeled.
+        """
+        if shutil.which("setfiles") is None:
+            raise DarkInstuxError("setfiles is missing on this system (needed to label the SELinux target)")
+        root = t.path("/")
+        contexts = t.path(SELINUX_FILE_CONTEXTS)
+        if not contexts.is_file():
+            raise DarkInstuxError(f"{SELINUX_FILE_CONTEXTS} is missing: selinux-policy-targeted is not installed")
+        mounts = subprocess.run(
+            ["findmnt", "--submounts", "--noheadings", "--raw", "--output", "TARGET", "--mountpoint", str(root)],
+            capture_output=True,
+            text=True,
+            check=False,
+        ).stdout.split()
+        skips = [str(t.path(s)) for s in SELINUX_SKIP]
+        # setfiles does not cross filesystem boundaries: label each mount on its own.
+        for mount in dict.fromkeys([str(root), *mounts]):
+            if any(mount == s or mount.startswith(s + "/") for s in skips):
+                continue
+            cmd = ["setfiles", "-F", "-r", str(root)]
+            for s in skips:
+                cmd += ["-e", s]
+            cmd += [str(contexts), mount]
+            done = subprocess.run(cmd, capture_output=True, text=True, check=False)
+            if done.returncode != 0:
+                raise DarkInstuxError(f"setfiles failed on {mount} ({done.returncode}): {done.stderr.strip()[-500:]}")
+                # Safety net: dracut runs fixfiles on first boot in the running kernel's SELinux context.
+        autorelabel = t.path("/.autorelabel")
+        autorelabel.write_text("")
+        autorelabel.chmod(0o644)
+        still_masked = [u for u in CONTAINER_MASKED_UNITS if t.path(f"/etc/systemd/system/{u}").is_symlink()]
+        still_masked = [
+            u
+            for u in CONTAINER_MASKED_UNITS
+            if t.path(f"/etc/systemd/system/{u}").is_symlink()
+            and os.readlink(t.path(f"/etc/systemd/system/{u}")) == "/dev/null"
+        ]
+        if still_masked:
+            raise DarkInstuxError(f"units still masked by the container image: {', '.join(still_masked)}")
+
+        unlabeled = []
+        for probe in SELINUX_PROBES:
+            try:
+                os.getxattr(t.path(probe), "security.selinux")
+            except OSError:
+                unlabeled.append(probe)
+        if unlabeled:
+            raise DarkInstuxError(
+                f"the SELinux relabel left these paths without a label: {', '.join(unlabeled)}; "
+                "the first boot would fail under enforcing SELinux"
+            )
 
 
 class AlmaLinux(RedHatFamily):

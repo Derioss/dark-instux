@@ -347,6 +347,7 @@ def stage_configure(ctx: Context) -> None:
     b.configure_ntp(t, ch, h)
     b.configure_pki(t, ch, h, ctx.config_root)
     b.configure_network(t, ch, h)
+    b.enable_services(t, ch, h)
 
 
 def stage_admin(ctx: Context) -> None:
@@ -402,11 +403,11 @@ def stage_repositories(ctx: Context) -> None:
 
 
 def stage_finish(ctx: Context) -> None:
-    """Copy the reports and the install log into the new system, then unmount everything.
+    """Copy the reports and the install log into the new system, label it, then unmount everything.
     Args:
         ctx: The installation context.
     """
-    assert ctx.report
+    assert ctx.report and ctx.backend
     logs = ctx.target.mkdir("/var/log/dark-instux", 0o700)
     for name in ("preflight.json", "report.yml"):
         if (ctx.state / name).is_file():
@@ -420,6 +421,10 @@ def stage_finish(ctx: Context) -> None:
         busy = ctx.mounts.teardown()
         if busy:
             LOG.warning("still mounted: %s", ", ".join(busy))
+    # Last write to the target: anything written after this has no SELinux label.
+    LOG.info("labeling the installed system")
+    ctx.backend.finalize_security(ctx.target, ctx.chroot)
+    ctx.runner.run(["sync"])
     ctx.ppr("umount", str(ctx.report), "--root", str(ctx.target_root))
 
 
