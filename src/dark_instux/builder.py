@@ -256,6 +256,11 @@ def build(opts: BuildOptions, runner: Runner | None = None, *, confirm=None) -> 
                 "DARK_INSTUX_APT_COMPONENTS": " ".join(opts.apt_components),
             },
         )
+        if not any((repo_out / "repo").rglob("*.rpm")) and not any((repo_out / "repo").rglob("*.deb")):
+            raise DarkInstuxError(
+                f"the resolve script produced no packages in {repo_out / 'repo'}; "
+                "check its output (rerun with --rebuild)"
+            )
         stamp.done()
     else:
         LOG.info("[3/6] repository cached")

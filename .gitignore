@@ -8,3 +8,7 @@ wheels/
 
 # Virtual environments
 .venv
+host.yml
+host.yaml
+*.img
+recipe/
