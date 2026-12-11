@@ -268,3 +268,8 @@ class Backend(ABC):
 
 def shell_words(words: list[str]) -> str:
     return " ".join(shlex.quote(w) for w in words)
+
+
+def finalize_security(self, t: Target, ch: ChrootRunner) -> None:
+    """Label the target for the mandatory access control of the distribution, if it has one."""
+    return None
