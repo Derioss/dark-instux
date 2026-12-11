@@ -201,6 +201,15 @@ class Backend(ABC):
         """Packages the chosen network stack needs beyond the baseline."""
         return []
 
+    def enable_services(self, t: Target, ch: ChrootRunner, host: HostConfig) -> None:
+        """Enable core system services in the target chroot.
+        Args:
+            t: The target filesystem.
+            ch: Runner executing commands inside the target chroot.
+            host: The host configuration.
+        """
+        pass
+
     def configure_admin(self, t: Target, ch: ChrootRunner, host: HostConfig) -> None:
         """Create or update the administrator account and lock the root account.
 

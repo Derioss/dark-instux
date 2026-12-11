@@ -63,6 +63,8 @@ LIVE_PACKAGES = [
     "grub-efi-amd64-signed",
     "ca-certificates",
     "firmware-linux-free",
+    "policycoreutils",
+    "attr",
 ]
 
 BUILD_SCRIPT = r"""
